@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import { Octokit } from '@octokit/rest';
 import { readState, writeState } from './state.js';
 
 const RATE_LIMIT_MS = 60 * 60 * 1000;
@@ -12,6 +13,13 @@ export function sanitizeName(raw) {
     .trim()
     .slice(0, 20)
     .trim();
+}
+
+export function isDragonIssue(issue) {
+  const title = String(issue?.title ?? '').trim();
+  if (/^\[dragon:/i.test(title)) return true;
+  const labels = Array.isArray(issue?.labels) ? issue.labels : [];
+  return labels.some((l) => String(typeof l === 'string' ? l : l?.name ?? '').toLowerCase() === 'dragon');
 }
 
 export function parseIssueAction(title, body = '') {
@@ -32,7 +40,6 @@ export function parseIssueAction(title, body = '') {
   }
 
   if (!action || !ALLOWED_ACTIONS.has(action)) return null;
-
   if (action !== 'name') return { action };
 
   const bodyLines = String(body ?? '')
@@ -75,7 +82,7 @@ export function applyInteraction({
     return {
       ok: false,
       reason: 'unauthorized',
-      message: `Only @${cleanOwner || 'the repository owner'} can interact with this dragon.`
+      message: `Thanks for visiting! Only @${cleanOwner || 'the repository owner'} can interact with this dragon right now.`
     };
   }
 
@@ -147,31 +154,127 @@ export function applyInteraction({
   };
 }
 
+export function processIssueBatch({
+  issues = [],
+  owner,
+  allowVisitors = false,
+  state = null,
+  now = new Date()
+}) {
+  const sorted = [...issues]
+    .filter(isDragonIssue)
+    .sort((a, b) => (Number(a.number) || 0) - (Number(b.number) || 0));
+
+  let currentState = state;
+  let anyApplied = false;
+  const outcomes = [];
+
+  for (const issue of sorted) {
+    const res = applyInteraction({
+      actor: issue.actor ?? issue.user?.login,
+      owner,
+      allowVisitors,
+      title: issue.title,
+      body: issue.body,
+      state: currentState,
+      now
+    });
+    if (res.ok) {
+      currentState = res.state;
+      anyApplied = true;
+    }
+    outcomes.push({
+      number: issue.number,
+      applied: res.ok,
+      reason: res.reason || null,
+      reply: res.message
+    });
+  }
+
+  return { anyApplied, state: currentState, outcomes };
+}
+
 function argValue(flag) {
   const idx = process.argv.indexOf(flag);
   return idx !== -1 && idx + 1 < process.argv.length ? process.argv[idx + 1] : undefined;
 }
 
+async function runFinalize() {
+  const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
+  const fullRepo = process.env.GITHUB_REPOSITORY || '';
+  const [owner, repo] = fullRepo.split('/');
+  const outcomesPath = path.resolve(process.env.OUTCOMES_FILE || path.join(process.env.RUNNER_TEMP || '.', 'dragon-outcomes.json'));
+  const outcomes = JSON.parse(await fs.readFile(outcomesPath, 'utf8'));
+  const octokit = new Octokit({ auth: token, userAgent: 'github-profile-dragon/1.0' });
+
+  for (const item of outcomes) {
+    if (!item.number) continue;
+    await octokit.rest.issues.createComment({ owner, repo, issue_number: item.number, body: item.reply });
+    await octokit.rest.issues.update({ owner, repo, issue_number: item.number, state: 'closed' });
+  }
+}
+
 async function runCli() {
+  if (process.argv.includes('--finalize')) {
+    await runFinalize();
+    return;
+  }
+
   const isMock = process.argv.includes('--mock-issue');
   const defaultState = isMock ? 'previews/mock/pet-state.json' : 'assets/pet-state.json';
   const statePath = path.resolve(process.env.PET_STATE || defaultState);
   const previous = await readState(statePath);
   const owner = process.env.REPO_OWNER || process.env.GITHUB_REPOSITORY_OWNER || (isMock ? 'octocat' : '');
+  const allowVisitors = process.env.PET_ALLOW_VISITORS === 'true';
+
+  if (process.argv.includes('--batch')) {
+    const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN;
+    const fullRepo = process.env.GITHUB_REPOSITORY || '';
+    const [repoOwner, repoName] = fullRepo.split('/');
+    const octokit = new Octokit({ auth: token, userAgent: 'github-profile-dragon/1.0' });
+    const { data: openIssues } = await octokit.rest.issues.listForRepo({
+      owner: repoOwner,
+      repo: repoName,
+      state: 'open',
+      sort: 'created',
+      direction: 'asc',
+      per_page: 50
+    });
+    const issues = openIssues.filter((it) => !it.pull_request);
+    const triggerNum = Number(process.env.ISSUE_NUMBER);
+    if (triggerNum && !issues.some((it) => it.number === triggerNum)) {
+      issues.push({
+        number: triggerNum,
+        title: process.env.ISSUE_TITLE,
+        body: process.env.ISSUE_BODY,
+        user: { login: process.env.ISSUE_AUTHOR },
+        labels: []
+      });
+    }
+
+    const batch = processIssueBatch({ issues, owner, allowVisitors, state: previous, now: new Date() });
+    if (batch.anyApplied) {
+      await writeState(statePath, batch.state);
+    }
+
+    const outcomesPath = path.resolve(process.env.OUTCOMES_FILE || path.join(process.env.RUNNER_TEMP || '.', 'dragon-outcomes.json'));
+    await fs.mkdir(path.dirname(outcomesPath), { recursive: true });
+    await fs.writeFile(outcomesPath, JSON.stringify(batch.outcomes, null, 2), 'utf8');
+
+    for (const o of batch.outcomes) {
+      console.log(`#${o.number} [${o.applied ? 'applied' : o.reason}]: ${o.reply}`);
+    }
+    if (process.env.GITHUB_OUTPUT) {
+      await fs.appendFile(process.env.GITHUB_OUTPUT, `applied=${batch.anyApplied ? 'true' : 'false'}\n`, 'utf8');
+    }
+    return;
+  }
+
   const actor = argValue('--actor') ?? process.env.ISSUE_AUTHOR ?? (isMock ? owner : '');
   const title = argValue('--title') ?? process.env.ISSUE_TITLE ?? (isMock ? '[dragon:pet] Pet the dragon' : '');
   const body = argValue('--body') ?? process.env.ISSUE_BODY ?? '';
 
-  const result = applyInteraction({
-    actor,
-    owner,
-    allowVisitors: process.env.PET_ALLOW_VISITORS === 'true',
-    title,
-    body,
-    state: previous,
-    now: new Date()
-  });
-
+  const result = applyInteraction({ actor, owner, allowVisitors, title, body, state: previous, now: new Date() });
   if (result.ok) {
     await writeState(statePath, result.state);
   }
@@ -187,7 +290,12 @@ async function runCli() {
 }
 
 if (import.meta.url === `file://${process.argv[1].replace(/\\/g, '/')}` || process.argv[1]?.endsWith('interact.js')) {
-  if (process.argv.includes('--mock-issue') || process.env.ISSUE_TITLE !== undefined) {
+  if (
+    process.argv.includes('--mock-issue') ||
+    process.argv.includes('--batch') ||
+    process.argv.includes('--finalize') ||
+    process.env.ISSUE_TITLE !== undefined
+  ) {
     await runCli();
   }
 }

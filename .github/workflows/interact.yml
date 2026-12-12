@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   interact:
-    if: startsWith(github.event.issue.title, '[dragon:')
+    if: startsWith(github.event.issue.title, '[dragon:') || contains(github.event.issue.labels.*.name, 'dragon')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -30,15 +30,18 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Process dragon interaction
+      - name: Process open dragon issues
         id: interact
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
           ISSUE_TITLE: ${{ github.event.issue.title }}
           ISSUE_BODY: ${{ github.event.issue.body }}
           ISSUE_AUTHOR: ${{ github.event.issue.user.login }}
           REPO_OWNER: ${{ github.repository_owner }}
           PET_ALLOW_VISITORS: ${{ vars.PET_ALLOW_VISITORS || 'false' }}
-        run: node src/interact.js
+        run: node src/interact.js --batch
 
       - name: Regenerate dragon SVG
         if: steps.interact.outputs.applied == 'true'
@@ -64,11 +67,8 @@ jobs:
           git commit -m "chore: dragon interaction [skip ci]"
           git push
 
-      - name: Comment and close issue
+      - name: Comment and close processed issues
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ISSUE_NUMBER: ${{ github.event.issue.number }}
-          REPLY: ${{ steps.interact.outputs.reply }}
-        run: |
-          gh issue comment "$ISSUE_NUMBER" --body "$REPLY"
-          gh issue close "$ISSUE_NUMBER"
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: node src/interact.js --finalize
