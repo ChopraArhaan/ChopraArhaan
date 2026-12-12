@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import { sanitizeName, parseIssueAction, applyInteraction } from '../src/interact.js';
+import { sanitizeName, parseIssueAction, applyInteraction, processIssueBatch } from '../src/interact.js';
 import { derivePet } from '../src/pet.js';
 import { renderCard } from '../src/templates/card.js';
 import { validateSvg } from '../src/svg-check.js';
@@ -112,4 +112,75 @@ test('hostile inputs: XML/HTML injection, very long names, unicode tricks, unkno
   assert.ok(check.ok, check.errors.join('; '));
   assert.ok(!svg.includes('<script>'));
   assert.ok(svg.includes('&lt;/TEXT&gt;&lt;SCRIPT&gt;') || svg.includes('&lt;/text&gt;&lt;script&gt;'));
+});
+
+test('non-owner issue produces polite reply and zero state/SVG change', () => {
+  const initialState = {
+    schemaVersion: 1,
+    generatedAt: '2026-12-10T00:00:00Z',
+    login: 'ChopraArhaan',
+    petName: 'Vyrak'
+  };
+  const batch = processIssueBatch({
+    issues: [
+      {
+        number: 42,
+        title: '[dragon:feed] Feed the dragon',
+        body: '',
+        user: { login: 'random-visitor' },
+        labels: []
+      }
+    ],
+    owner: 'ChopraArhaan',
+    allowVisitors: false,
+    state: initialState,
+    now: new Date('2026-12-12T12:00:00Z')
+  });
+
+  assert.equal(batch.anyApplied, false);
+  assert.deepEqual(batch.state, initialState);
+  assert.equal(batch.outcomes.length, 1);
+  assert.equal(batch.outcomes[0].applied, false);
+  assert.equal(batch.outcomes[0].reason, 'unauthorized');
+  assert.match(batch.outcomes[0].reply, /Thanks for visiting! Only @ChopraArhaan/);
+});
+
+test('processIssueBatch handles two queued dragon issues (title prefix and dragon label)', () => {
+  const now = new Date('2026-12-12T12:00:00Z');
+  const batch1 = processIssueBatch({
+    issues: [
+      { number: 11, title: 'Name the dragon', body: 'Name: Crimson', user: { login: 'ChopraArhaan' }, labels: [{ name: 'dragon' }] },
+      { number: 10, title: '[dragon:feed] Feed the dragon', body: '', user: { login: 'visitor' }, labels: [] },
+      { number: 9, title: 'Unrelated bug report', body: '', user: { login: 'visitor' }, labels: ['bug'] }
+    ],
+    owner: 'ChopraArhaan',
+    allowVisitors: false,
+    state: null,
+    now
+  });
+
+  assert.equal(batch1.anyApplied, true);
+  assert.equal(batch1.state.petName, 'Crimson');
+  assert.equal(batch1.outcomes.length, 2);
+  assert.deepEqual(batch1.outcomes.map((o) => [o.number, o.applied, o.reason]), [
+    [10, false, 'unauthorized'],
+    [11, true, null]
+  ]);
+
+  // Two owner issues in same hour: first applies, second is rate-limited
+  const batch2 = processIssueBatch({
+    issues: [
+      { number: 12, title: '[dragon:feed]', body: '', user: { login: 'ChopraArhaan' }, labels: [] },
+      { number: 13, title: '[dragon:pet]', body: '', user: { login: 'ChopraArhaan' }, labels: [] }
+    ],
+    owner: 'ChopraArhaan',
+    allowVisitors: false,
+    state: null,
+    now
+  });
+  assert.equal(batch2.anyApplied, true);
+  assert.deepEqual(batch2.outcomes.map((o) => [o.number, o.applied, o.reason]), [
+    [12, true, null],
+    [13, false, 'rate_limited']
+  ]);
 });
