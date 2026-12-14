@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-14T16:15:37.242Z",
+  "generatedAt": "2026-12-13T22:51:37.407Z",
   "login": "ChopraArhaan",
   "totalCommits": 231,
   "currentStreak": 30,
@@ -10,10 +10,10 @@
   "hunger": 91,
   "language": "Python",
   "weekly": {
-    "weekStart": "2026-12-14",
-    "prsOpened": 0,
-    "prsMerged": 0,
-    "issuesClosed": 0,
+    "weekStart": "2026-12-07",
+    "prsOpened": 7,
+    "prsMerged": 7,
+    "issuesClosed": 4,
     "reviews": 0
   },
   "latestCommitAt": 1797172055000
