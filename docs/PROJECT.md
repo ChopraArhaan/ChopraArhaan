@@ -65,13 +65,13 @@ changes.
   />
 </p>
 <p align="center">
-  <a href="https://github.com/ChopraArhaan/Dragon-test/issues/new?template=feed.md">Feed the dragon</a> ·
-  <a href="https://github.com/ChopraArhaan/Dragon-test/issues/new?template=pet.md">Pet the dragon</a> ·
-  <a href="https://github.com/ChopraArhaan/Dragon-test/issues/new?template=name.md">Name the dragon</a>
+  <a href="https://github.com/ChopraArhaan/ChopraArhaan/issues/new?template=feed.md">Feed the dragon</a> ·
+  <a href="https://github.com/ChopraArhaan/ChopraArhaan/issues/new?template=pet.md">Pet the dragon</a> ·
+  <a href="https://github.com/ChopraArhaan/ChopraArhaan/issues/new?template=name.md">Name the dragon</a>
 </p>
 ```
 
-Replace `ChopraArhaan/Dragon-test` with your own `<username>/<repo>`.
+Replace `ChopraArhaan/ChopraArhaan` with your own `<username>/<repo>`.
 
 Because GitHub READMEs cannot run JavaScript, **Feed**, **Pet**, and **Name**
 open pre-filled issue templates handled by `.github/workflows/interact.yml`:
